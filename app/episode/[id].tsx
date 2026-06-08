@@ -17,7 +17,7 @@ import { Feather } from '@expo/vector-icons';
 
 import { useColors } from '@/hooks/useColors';
 // import { supabase } from '@/lib/supabase'; // COMMENTED OUT FOR PROTOTYPE
-import { useQuizStore, useQuizPhase } from '@/store/quizStore';
+import { useQuizStore, useQuizPhase } from '@/store/useQuizStore';
 import { useCommentStore } from '@/store/commentStore';
 // import { useRealtimeStore } from '@/store/realtimeStore'; // COMMENTED OUT FOR PROTOTYPE
 import { MOCK_EPISODES, MOCK_QUIZ_QUESTIONS } from '@/constants/mockData';
@@ -55,15 +55,7 @@ export default function LiveEpisodeScreen() {
   // const isConnectionFailed = useRealtimeStore ((s) => s.isAnyChannelFailed()); // COMMENTED OUT
   const isConnectionFailed = false; // PROTOTYPE: no realtime
 
-  const {
-    joinEpisode,
-    handleQuestionActivated, // Need for mock trigger
-    // handleQuestionClosed,
-    // handleLeaderboardUpdate,
-    // handleEpisodeEnded,
-    reset: resetQuiz,
-  } = useQuizStore();
-
+  const resetQuiz = useQuizStore((s) => s.resetQuiz);
   const { reset: resetComments } = useCommentStore();
 
   // Fetch episode data
@@ -109,36 +101,21 @@ export default function LiveEpisodeScreen() {
   useEffect(() => {
     if (!episode) return;
 
-    joinEpisode(episode.id);
-
-    // PROTOTYPE: Mock quiz trigger for ep-005 after 3 seconds
-    let quizTimer: NodeJS.Timeout;
+    // PROTOTYPE: Mock quiz cycle for ep-005
+    let timeouts: NodeJS.Timeout[] = [];
     if (episode.id === 'ep-005') {
-      quizTimer = setTimeout(() => {
-        // Trigger mock question
-        const mockQuestion = MOCK_QUIZ_QUESTIONS[0];
-        useQuizStore.getState().handleQuestionActivated({
-          type: 'QUESTION_ACTIVATED',
-          questionId: mockQuestion.id,
-          episodeId: episode.id,
-          questionText: mockQuestion.text,
-          optionA: mockQuestion.options[0].text,
-          optionB: mockQuestion.options[1].text,
-          optionC: mockQuestion.options[2].text,
-          optionD: mockQuestion.options[3].text,
-          timerSeconds: mockQuestion.timerSeconds,
-          openedAt: new Date().toISOString(),
-          sequenceNumber: 1,
-        });
-      }, 3000);
+      // Start quiz after 3s
+      timeouts.push(setTimeout(() => {
+        useQuizStore.getState().startQuiz();
+      }, 3000));
     }
 
     return () => {
-      if (quizTimer) clearTimeout(quizTimer);
+      timeouts.forEach(clearTimeout);
       resetQuiz();
       resetComments();
     };
-  }, [episode]);
+  }, [episode, resetQuiz, resetComments]);
 
   // PROTOTYPE: Realtime subscriptions commented out
   /* SUPABASE REALTIME COMMENTED OUT
