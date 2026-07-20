@@ -29,7 +29,7 @@ import { useGamificationStore } from "@/store/useGamificationStore";
 import { usePollStore } from "@/store/usePollStore";
 import { useEpisodeStore } from "@/store/episodeStore";
 import { useLiveEpisode, useEpisodes, useDishPhotos } from "@/lib/api/hooks";
-// import { supabase } from "@/lib/supabase"; // COMMENTED OUT FOR PROTOTYPE
+import { useUpcomingEpisodes } from "@/lib/api/live";
 
 interface Episode {
   id: string;
@@ -37,7 +37,10 @@ interface Episode {
   description: string | null;
   scheduled_at: string;
   is_live: boolean;
+  status?: 'scheduled' | 'live' | 'ended';
+  ended_at: string | null;
   thumbnail_url: string | null;
+  youtube_url: string | null;
 }
 
 function LiveBadge() {
@@ -52,7 +55,24 @@ function LiveBadge() {
 
 function CountdownTimer({ scheduledAt }: { scheduledAt: string }) {
   const colors = useColors();
-  const diff = new Date(scheduledAt).getTime() - Date.now();
+  const [now, setNow] = React.useState(Date.now());
+
+  React.useEffect(() => {
+    const interval = setInterval(() => setNow(Date.now()), 60000); // update every minute
+    return () => clearInterval(interval);
+  }, []);
+
+  const diff = new Date(scheduledAt).getTime() - now;
+  const isOverdue = diff < 0;
+
+  if (isOverdue) {
+    return (
+      <Text style={[styles.countdownText, { color: colors.live }]}>
+        Starting Soon
+      </Text>
+    );
+  }
+
   const hours = Math.floor(diff / (1000 * 60 * 60));
   const minutes = Math.floor((diff % (1000 * 60 * 60)) / (1000 * 60));
   const days = Math.floor(diff / (1000 * 60 * 60 * 24));
@@ -133,12 +153,23 @@ export default function HomeScreen() {
   const { data: liveEpisode } = useLiveEpisode();
   const { data: episodes = [], isLoading, refetch } = useEpisodes();
   const { data: dishPhotos = [] } = useDishPhotos();
+  const { data: soonLive } = useUpcomingEpisodes();
 
   const bottomPadding = Platform.OS === "web" ? 34 : insets.bottom;
 
   const now = new Date();
-  const upcomingEpisodes = episodes.filter((e) => !e.is_live && !e.ended_at && new Date(e.scheduled_at) > now);
-  const pastEpisodes = episodes.filter((e) => e.ended_at || new Date(e.scheduled_at) < now).slice(0, 3);
+  const oneHourFromNow = new Date(now.getTime() + 60 * 60 * 1000);
+
+  // Past = only episodes explicitly ended by admin
+  const pastEpisodes = episodes.filter((e) => e.ended_at).slice(0, 3);
+
+  // Upcoming = not live, not ended (regardless of whether scheduled_at is in the past)
+  const episodesNotEnded = episodes.filter((e) => !e.is_live && !e.ended_at);
+
+  // "Future" = scheduled more than 1 hour away
+  const futureEpisodes = episodesNotEnded.filter((e) => {
+    return new Date(e.scheduled_at) > oneHourFromNow;
+  });
   const unlockedBadges = badges.filter((b) => b.isUnlocked).length;
 
   const getGreeting = () => {
@@ -235,6 +266,70 @@ export default function HomeScreen() {
           </View>
         )}
 
+        {/* Going Live Soon — highlight upcoming/live episodes within 1 hour */}
+        {soonLive && soonLive.some(ep => !ep.is_live) && (
+          <View style={styles.section}>
+            <View style={styles.sectionHeader}>
+              <Text style={[styles.sectionTitle, { color: colors.foreground }]}>Going Live Soon</Text>
+            </View>
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={styles.horizontalScroll}
+            >
+              {soonLive.filter(ep => !ep.is_live).map((ep) => {
+                const isOverdue = new Date(ep.scheduled_at) <= new Date();
+                return (
+                  <TouchableOpacity
+                    key={ep.id}
+                    activeOpacity={0.85}
+                    onPress={() => router.push(`/live/${ep.id}` as never)}
+                    style={[styles.episodeCard, styles.episodeCardCompact, { backgroundColor: colors.surface }]}
+                  >
+                    <View style={styles.episodeThumb}>
+                      <Image
+                        source={{ uri: ep.thumbnail_url || 'https://images.unsplash.com/photo-1556910103-1c02745aae4d?w=800' }}
+                        style={styles.thumbCompact}
+                        contentFit="cover"
+                        transition={200}
+                      />
+                      {/* Accent border for soon-to-be-live */}
+                      <View style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, borderWidth: 2, borderColor: isOverdue ? colors.live : colors.accent, borderRadius: 16 }} />
+                      <View style={{ position: 'absolute', top: 8, right: 8 }}>
+                        <View style={[{ backgroundColor: isOverdue ? colors.live : colors.accent, paddingHorizontal: 8, paddingVertical: 3, borderRadius: 12 }]}>
+                          <Text style={{ color: '#fff', fontSize: 10, fontWeight: '800' }}>
+                            {isOverdue ? 'OVERDUE' : 'SOON'}
+                          </Text>
+                        </View>
+                      </View>
+                      <LinearGradient
+                        colors={["transparent", "rgba(26,10,46,0.9)"]}
+                        style={styles.thumbGradientCompact}
+                      />
+                    </View>
+                    <View style={styles.episodeInfoCompact}>
+                      <Text style={[styles.episodeTitle, { color: colors.foreground }]} numberOfLines={2}>
+                        {ep.title}
+                      </Text>
+                      <View style={styles.episodeMeta}>
+                        <CountdownTimer scheduledAt={ep.scheduled_at} />
+                      </View>
+                    </View>
+                    <TouchableOpacity
+                      style={[{ backgroundColor: colors.accent, paddingVertical: 8, borderRadius: 8, alignItems: 'center', marginHorizontal: 10, marginBottom: 10 }]}
+                      onPress={() => router.push(`/live/${ep.id}` as never)}
+                    >
+                      <Text style={{ color: '#fff', fontSize: 13, fontWeight: '700' }}>
+                        {isOverdue ? 'Join Now' : 'Set Reminder'}
+                      </Text>
+                    </TouchableOpacity>
+                  </TouchableOpacity>
+                );
+              })}
+            </ScrollView>
+          </View>
+        )}
+
         {/* Your Progress */}
         <View style={styles.section}>
           <Text style={[styles.sectionTitle, { color: colors.foreground }]}>Your Progress</Text>
@@ -259,8 +354,8 @@ export default function HomeScreen() {
           </View>
         </View>
 
-        {/* Upcoming Episodes */}
-        {!isLoading && (upcomingEpisodes.length > 0 || pastEpisodes.length > 0) && (
+        {/* Episodes List */}
+        {!isLoading && (episodesNotEnded.length > 0 || pastEpisodes.length > 0) && (
           <View style={styles.section}>
             <View style={styles.sectionHeader}>
               <Text style={[styles.sectionTitle, { color: colors.foreground }]}>Episodes</Text>
@@ -268,7 +363,7 @@ export default function HomeScreen() {
                 <Text style={[styles.seeAll, { color: colors.primary }]}>See all</Text>
               </TouchableOpacity>
             </View>
-            
+
             <View style={{ flexDirection: 'row', gap: 20, marginBottom: 12 }}>
               <TouchableOpacity onPress={() => setEpisodeTab('upcoming')} style={{ paddingBottom: 8, borderBottomWidth: episodeTab === 'upcoming' ? 2 : 0, borderBottomColor: colors.primary }}>
                 <Text style={[{ fontSize: 14, fontWeight: '600', color: episodeTab === 'upcoming' ? colors.primary : colors.mutedForeground }]}>Upcoming</Text>
@@ -283,7 +378,7 @@ export default function HomeScreen() {
               showsHorizontalScrollIndicator={false}
               contentContainerStyle={styles.horizontalScroll}
             >
-              {(episodeTab === 'upcoming' ? upcomingEpisodes : pastEpisodes).map((ep) => (
+              {(episodeTab === 'upcoming' ? futureEpisodes : pastEpisodes).map((ep) => (
                 <EpisodeCard key={ep.id} episode={ep} compact />
               ))}
             </ScrollView>
